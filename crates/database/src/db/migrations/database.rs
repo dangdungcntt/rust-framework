@@ -11,6 +11,9 @@ use crate::db::{AnyConnection, Driver};
 /// procedures, types, domains, and sequences that remain, except those an extension owns, so a
 /// schema dump can create them again.
 pub async fn drop_all(connection: &AnyConnection) -> Result<()> {
+    if matches!(connection, AnyConnection::D1(_)) {
+        return Err(crate::error::fail("Manage D1 migrations through Cloudflare D1"));
+    }
     let (views, tables) = objects(connection).await?;
     let mut statements = Vec::new();
     if !views.is_empty() {

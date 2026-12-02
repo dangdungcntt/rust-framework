@@ -129,6 +129,9 @@ impl SchemaFile {
 /// Returns an error when the database's client isn't installed or fails, or the file can't be
 /// written.
 pub async fn dump(connection: &AnyConnection, path: &Path, migration_data: bool) -> Result<()> {
+    if matches!(connection, AnyConnection::D1(_)) {
+        return Err(crate::error::fail("Export D1 schemas through Cloudflare D1"));
+    }
     let migration_data = migration_data && connection.schema().has_table("migrations").await?;
     let dumped = match connection.driver() {
         #[cfg(feature = "database-postgres")]
@@ -252,6 +255,9 @@ async fn dump_sqlite(connection: &AnyConnection, migration_data: bool) -> Result
 /// Returns an error when the database's client isn't installed or fails, or a statement in the
 /// dump fails.
 pub async fn load(connection: &AnyConnection, dump: &SchemaFile) -> Result<()> {
+    if matches!(connection, AnyConnection::D1(_)) {
+        return Err(crate::error::fail("Import D1 schemas through Cloudflare D1"));
+    }
     match connection.driver() {
         #[cfg(feature = "database-postgres")]
         Driver::Postgres => {

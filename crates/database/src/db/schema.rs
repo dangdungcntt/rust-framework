@@ -251,6 +251,7 @@ impl<'a> Schema<'a> {
             ));
         };
         match any {
+            AnyConnection::D1(_) => Err(crate::error::fail("D1 cannot disable foreign key checks")),
             #[cfg(feature = "database-postgres")]
             AnyConnection::Postgres(connection) if connection.joined(None)?.is_none() => {
                 let mut tx = AnyTransaction::from(connection.begin().await?);

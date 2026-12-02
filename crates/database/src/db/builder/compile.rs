@@ -58,7 +58,16 @@ pub(crate) enum Statement<'a> {
         query: &'a Select,
         values: &'a Values,
     },
+    UpdateReturning {
+        query: &'a Select,
+        values: &'a Values,
+        column: &'a str,
+    },
     Delete(&'a Select),
+    DeleteReturning {
+        query: &'a Select,
+        column: &'a str,
+    },
     /// On SQLite this deletes the rows. Resetting the table's sequence is a separate statement.
     Truncate(&'a Source),
 }
@@ -104,7 +113,15 @@ pub(crate) fn compile(driver: Driver, statement: Statement<'_>) -> Result<Sql> {
         } => compiler.insert(table, rows, conflict, returning)?,
         Statement::InsertSelect { table, columns, source } => compiler.insert_select(table, columns, source)?,
         Statement::Update { query, values } => compiler.update(query, values)?,
+        Statement::UpdateReturning { query, values, column } => {
+            compiler.update(query, values)?;
+            compiler.returning_column(column)?;
+        }
         Statement::Delete(query) => compiler.delete(query)?,
+        Statement::DeleteReturning { query, column } => {
+            compiler.delete(query)?;
+            compiler.returning_column(column)?;
+        }
         Statement::Truncate(table) => compiler.truncate(table)?,
     }
 
@@ -183,6 +200,15 @@ enum Operand {
 }
 
 impl Compiler<'_> {
+    fn returning_column(&mut self, column: &str) -> Result<()> {
+        if !matches!(self.driver, Driver::Postgres | Driver::Sqlite) {
+            return Err(crate::error::fail("this driver does not support write returning"));
+        }
+        self.sql.push_str(" returning ");
+        self.identifier(column);
+        Ok(())
+    }
+
     fn select(&mut self, query: &Select) -> Result<()> {
         let union = match &query.from.0 {
             SourceKind::Union { .. } if query.lock.is_some() => {
@@ -555,6 +581,20 @@ impl Compiler<'_> {
             }
             Driver::Sqlite if case == Case::Sensitive => self.glob(expr, pattern, escape, not)?,
             Driver::Sqlite => {
+                // D1 caps LIKE patterns at 50 bytes. Plain substring patterns can use instr.
+                if escape == Escape::Backslash
+                    && let Expr(ExprKind::Value(Value::Text(Some(pattern)))) = pattern
+                    && pattern.len() > 50
+                    && let Some(text) = pattern.strip_prefix('%').and_then(|pattern| pattern.strip_suffix('%'))
+                    && !text.contains(['%', '_', '\\'])
+                {
+                    self.sql.push_str("instr(lower(");
+                    self.expr(expr)?;
+                    self.sql.push_str("), lower(");
+                    self.bind(text.to_owned().into());
+                    self.sql.push_str(if negated { ")) = 0" } else { ")) > 0" });
+                    return Ok(());
+                }
                 self.expr(expr)?;
                 let _ = write!(self.sql, "{not} like ");
                 self.expr(pattern)?;
@@ -754,8 +794,15 @@ impl Compiler<'_> {
     }
 
     fn function(&mut self, function: Function, expr: &Expr) -> Result<()> {
+        if matches!(function, Function::Lower) {
+            self.sql.push_str("lower(");
+            self.expr(expr)?;
+            self.sql.push(')');
+            return Ok(());
+        }
         match self.driver {
             Driver::Postgres => match function {
+                Function::Lower => unreachable!(),
                 Function::Date | Function::Time => {
                     self.cast_operand(expr)?;
                     self.sql.push_str(if matches!(function, Function::Date) {
@@ -776,6 +823,7 @@ impl Compiler<'_> {
             },
             Driver::MySql | Driver::MariaDb => {
                 self.sql.push_str(match function {
+                    Function::Lower => unreachable!(),
                     Function::Date => "date(",
                     Function::Time => "time(",
                     Function::Year => "year(",
@@ -787,6 +835,7 @@ impl Compiler<'_> {
             }
             Driver::Sqlite => {
                 let (format, integer) = match function {
+                    Function::Lower => unreachable!(),
                     Function::Date => ("'%Y-%m-%d'", false),
                     Function::Time => ("'%H:%M:%S'", false),
                     Function::Year => ("'%Y'", true),

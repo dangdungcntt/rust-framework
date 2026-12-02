@@ -66,8 +66,8 @@ pub use self::migrations::{Migration as __Migration, Step as __Step, StepFuture 
 #[doc(hidden)]
 pub use self::neutral::__decode_enum;
 pub use self::neutral::{
-    AnyConnection, AnyQuery, AnyQueryResult, AnyResultSet, AnyRow, AnyTransaction, ColumnIndex, Decode, Driver,
-    EncodedJson, FromRow, JsonElement, Nullable, Value,
+    AnyConnection, AnyQuery, AnyQueryResult, AnyResultSet, AnyRow, AnyTransaction, ColumnIndex, D1Connection,
+    D1Executor, D1Future, D1Result, Decode, Driver, EncodedJson, FromRow, JsonElement, Nullable, Value,
 };
 pub(crate) use self::neutral::{RowReader, read, truncate_timestamp};
 pub use self::query::{Query, ResultSet};
@@ -392,6 +392,7 @@ struct Entry {
     diagnostics: Arc<Diagnostics>,
     global_diagnostics: Arc<Diagnostics>,
     lifecycle: Arc<Lifecycle>,
+    d1: Option<Arc<dyn D1Executor>>,
 }
 
 impl Entry {
@@ -403,6 +404,7 @@ impl Entry {
         config: ConnectionConfig,
         manager: &DatabaseManager,
         mode: Mode,
+        d1: Option<Arc<dyn D1Executor>>,
     ) -> Arc<Self> {
         static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -416,6 +418,7 @@ impl Entry {
             diagnostics: Arc::default(),
             global_diagnostics: Arc::clone(&manager.diagnostics),
             lifecycle: Arc::clone(&manager.lifecycle),
+            d1,
         })
     }
 
@@ -550,10 +553,26 @@ impl DatabaseManager {
         let old = {
             let mut registry = self.registry.lock().unwrap_or_else(PoisonError::into_inner);
             let id = registry.connections.get(&name).map(|entry| entry.id);
-            let entry = Entry::new(id, name.clone(), config, self, mode);
+            let entry = Entry::new(id, name.clone(), config, self, mode, None);
             registry.connections.insert(name, entry)
         };
         drop(old);
+    }
+
+    /// Register an HTTP-backed D1 connection for models and the query builder.
+    pub fn add_d1_connection(&self, name: impl Into<String>, executor: Arc<dyn D1Executor>) {
+        let name = name.into();
+        let mut registry = self.registry.lock().unwrap_or_else(PoisonError::into_inner);
+        let id = registry.connections.get(&name).map(|entry| entry.id);
+        let entry = Entry::new(
+            id,
+            name.clone(),
+            ConnectionConfig::new("d1:"),
+            self,
+            Mode::Configured,
+            Some(executor),
+        );
+        registry.connections.insert(name, entry);
     }
 
     /// Set the default connection name for later lookups across the whole application.
@@ -687,7 +706,14 @@ impl DatabaseManager {
     ///
     /// Returns an error when the configuration's driver feature isn't enabled.
     pub fn connect(&self, config: ConnectionConfig) -> Result<AnyConnection> {
-        AnyConnection::new(Entry::new(None, "on-demand".into(), config, self, Mode::Configured))
+        AnyConnection::new(Entry::new(
+            None,
+            "on-demand".into(),
+            config,
+            self,
+            Mode::Configured,
+            None,
+        ))
     }
 
     /// How a connection named `name` connects: as configured, or as a test's.
@@ -720,7 +746,14 @@ impl DatabaseManager {
         let old = {
             let mut registry = self.registry.lock().unwrap_or_else(PoisonError::into_inner);
             registry.connections.get_mut(name).map(|entry| {
-                let fresh = Entry::new(Some(entry.id), entry.name.clone(), entry.config.clone(), self, mode);
+                let fresh = Entry::new(
+                    Some(entry.id),
+                    entry.name.clone(),
+                    entry.config.clone(),
+                    self,
+                    mode,
+                    entry.d1.clone(),
+                );
                 std::mem::replace(entry, fresh)
             })
         };
