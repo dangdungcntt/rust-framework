@@ -43,6 +43,8 @@ macro_rules! native_from {
 }
 
 mod d1;
+#[cfg(feature = "database-d1")]
+mod d1_http;
 mod json;
 mod query;
 mod row;
@@ -59,6 +61,8 @@ use crate::config::database::ConnectionConfig;
 use super::{Backend, Connection, Entry, Literal, QueryInfo, sqlx};
 
 pub use d1::{D1Connection, D1Executor, D1Future, D1Result};
+#[cfg(feature = "database-d1")]
+pub(super) use d1_http::D1HttpClient;
 pub use json::JsonElement;
 pub(crate) use query::RowReader;
 pub use query::{AnyQuery, AnyQueryResult, AnyResultSet};

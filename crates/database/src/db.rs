@@ -559,7 +559,30 @@ impl DatabaseManager {
         drop(old);
     }
 
-    /// Register an HTTP-backed D1 connection for models and the query builder.
+    /// Register a D1 connection using Cloudflare's HTTP query API or a compatible proxy.
+    ///
+    /// `api_base` is the API URL before the `/accounts` segment. The bearer token must grant
+    /// access to the database. The transport sends one statement per request and does not
+    /// replay failed requests.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the URL, IDs, or token are invalid, or the HTTP client fails to build.
+    #[cfg(feature = "database-d1")]
+    pub fn add_d1_http_connection(
+        &self,
+        name: impl Into<String>,
+        api_base: &str,
+        account_id: &str,
+        database_id: &str,
+        token: &str,
+    ) -> Result<()> {
+        let client = neutral::D1HttpClient::new(api_base, account_id, database_id, token)?;
+        self.add_d1_connection(name, Arc::new(client));
+        Ok(())
+    }
+
+    /// Register a D1 connection with a custom transport for models and the query builder.
     pub fn add_d1_connection(&self, name: impl Into<String>, executor: Arc<dyn D1Executor>) {
         let name = name.into();
         let mut registry = self.registry.lock().unwrap_or_else(PoisonError::into_inner);

@@ -415,10 +415,6 @@ pub(super) async fn transaction<T>(
     match connection {
         #[cfg(feature = "database-sqlite")]
         AnyConnection::Sqlite(connection) => without_checks(connection, Verify::References, callback).await,
-        #[cfg_attr(
-            not(any(feature = "database-mysql", feature = "database-postgres")),
-            expect(unreachable_patterns, reason = "only SQLite is enabled")
-        )]
         connection => connection.transaction(callback).await,
     }
 }

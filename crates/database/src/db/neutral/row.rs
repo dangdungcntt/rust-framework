@@ -10,7 +10,9 @@ use ulid::Ulid;
 use uuid::Uuid;
 
 use crate::Result;
-use crate::numeric::{Decimal, DecimalInternals as _};
+use crate::numeric::Decimal;
+#[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
+use crate::numeric::DecimalInternals as _;
 
 use super::super::Json;
 use super::d1::D1Row;
