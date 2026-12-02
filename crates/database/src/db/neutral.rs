@@ -2,17 +2,17 @@
 //! connection's configuration.
 
 macro_rules! dispatch {
+    ($receiver:expr, AnyTransaction, $value:ident => $expression:expr) => {
+        dispatch!(@native $receiver, AnyTransaction, $value => $expression)
+    };
     ($receiver:expr, $kind:ident, $value:ident => $expression:expr) => {
-        match $receiver {
-            #[cfg(feature = "database-postgres")]
-            $kind::Postgres($value) => $expression,
-            #[cfg(feature = "database-mysql")]
-            $kind::MySql($value) => $expression,
-            #[cfg(feature = "database-sqlite")]
-            $kind::Sqlite($value) => $expression,
-        }
+        dispatch!(@native $receiver, $kind, $value => $expression, $kind::D1($value) => $expression)
     };
     ($receiver:expr, $kind:ident, $value:ident => $expression:expr, $error:ident => $failed:expr) => {
+        dispatch!(@native $receiver, $kind, $value => $expression,
+            $kind::D1($value) => $expression, $kind::Failed($error) => $failed)
+    };
+    (@native $receiver:expr, $kind:ident, $value:ident => $expression:expr $(, $pattern:pat => $extra:expr)*) => {
         match $receiver {
             #[cfg(feature = "database-postgres")]
             $kind::Postgres($value) => $expression,
@@ -20,7 +20,7 @@ macro_rules! dispatch {
             $kind::MySql($value) => $expression,
             #[cfg(feature = "database-sqlite")]
             $kind::Sqlite($value) => $expression,
-            $kind::Failed($error) => $failed,
+            $($pattern => $extra,)*
         }
     };
 }
@@ -42,6 +42,7 @@ macro_rules! native_from {
     };
 }
 
+mod d1;
 mod json;
 mod query;
 mod row;
@@ -57,6 +58,7 @@ use crate::config::database::ConnectionConfig;
 
 use super::{Backend, Connection, Entry, Literal, QueryInfo, sqlx};
 
+pub use d1::{D1Connection, D1Executor, D1Future, D1Result};
 pub use json::JsonElement;
 pub(crate) use query::RowReader;
 pub use query::{AnyQuery, AnyQueryResult, AnyResultSet};
@@ -130,6 +132,8 @@ impl Driver {
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum AnyConnection {
+    /// A Cloudflare D1 connection using the SQLite dialect.
+    D1(D1Connection),
     /// A managed PostgreSQL connection.
     #[cfg(feature = "database-postgres")]
     Postgres(Connection<sqlx::Postgres>),
@@ -150,6 +154,9 @@ native_from!(
 
 impl AnyConnection {
     pub(super) fn new(entry: Arc<Entry>) -> Result<Self> {
+        if entry.d1.is_some() {
+            return Ok(Self::D1(D1Connection { entry }));
+        }
         #[cfg(feature = "database-postgres")]
         if sqlx::Postgres::accepts(&entry.config.source) {
             return Connection::<sqlx::Postgres>::new(entry).map(Into::into);

@@ -4,6 +4,7 @@ use futures_util::{StreamExt, TryStreamExt};
 use crate::{Error, Result};
 
 use super::super::{Query, sqlx};
+use super::d1::D1Query;
 use super::row::FromRow;
 use super::{AnyRow, Decode, Value, temporal};
 
@@ -127,9 +128,23 @@ macro_rules! bind_value {
     }};
 }
 
+macro_rules! d1_bind {
+    ($query:expr, bind, $value:expr) => {
+        $query.bind($value, false).into()
+    };
+    ($query:expr, bind_visible, $value:expr) => {
+        $query.bind($value, true).into()
+    };
+    ($query:expr, __bind_template, $value:expr, $sql:expr) => {{
+        $sql.push('?');
+        $query.bind($value, false).into()
+    }};
+}
+
 macro_rules! bind_query {
     ($query:expr, $method:ident, $value:expr $(, $sql:expr)?) => {
         match $query {
+            AnyQuery::D1(query) => d1_bind!(query, $method, $value $(, $sql)?),
             #[cfg(feature = "database-postgres")]
             AnyQuery::Postgres(query) => bind_value!(query, $method, $value, Postgres $(, $sql)?).into(),
             #[cfg(feature = "database-mysql")]
@@ -152,6 +167,8 @@ macro_rules! bind_query {
 #[must_use = "a query does nothing until it is executed"]
 #[non_exhaustive]
 pub enum AnyQuery<'c> {
+    /// A Cloudflare D1 query.
+    D1(D1Query),
     /// A managed PostgreSQL query.
     #[cfg(feature = "database-postgres")]
     Postgres(Query<'c, sqlx::Postgres>),
@@ -626,6 +643,8 @@ impl<'c> AnyQuery<'c> {
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum AnyQueryResult {
+    /// Cloudflare D1 completion metadata.
+    D1(sqlx_core::any::AnyQueryResult),
     /// PostgreSQL completion metadata.
     #[cfg(feature = "database-postgres")]
     Postgres(sqlx::postgres::PgQueryResult),
@@ -662,6 +681,7 @@ impl AnyQueryResult {
     /// Returns an error for a MySQL ID above `i64::MAX`. Match the `MySql` variant to read it.
     pub fn last_insert_id(&self) -> Result<Option<i64>> {
         match self {
+            Self::D1(result) => Ok(result.last_insert_id()),
             #[cfg(feature = "database-postgres")]
             Self::Postgres(result) => <sqlx::Postgres as super::super::Backend>::last_insert_id(result),
             #[cfg(feature = "database-mysql")]

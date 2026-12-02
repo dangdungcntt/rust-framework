@@ -366,3 +366,9 @@ unnecessary_wraps = "warn"
 
 [lints]
 workspace = true
+
+[patch.crates-io]
+# Keep local framework crates unified when building the fork itself. Downstream users
+# patch only laravel-rust-database and share the published core and macros.
+laravel-rust-core = { path = "crates/core" }
+laravel-rust-database-macros = { path = "macros/database" }

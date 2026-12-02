@@ -608,6 +608,7 @@ pub(crate) enum Arithmetic {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Function {
+    Lower,
     Date,
     Time,
     Year,
@@ -655,6 +656,21 @@ pub enum Operator {
 }
 
 impl Expr {
+    /// Lowercase this text in the database.
+    pub fn lower(self) -> Self {
+        self.function(Function::Lower)
+    }
+
+    /// Match a LIKE pattern using a backslash as its escape character.
+    pub fn like_with_escape(self, pattern: impl IntoExpr) -> Condition {
+        Condition(ConditionKind::Like(
+            self,
+            pattern.into_expr(),
+            Escape::Backslash,
+            Case::Insensitive,
+        ))
+    }
+
     /// Whether this is a plain value, such as `0` or `"draft"`, rather than a column or SQL.
     pub(crate) const fn is_value(&self) -> bool {
         matches!(self.0, ExprKind::Value(_))

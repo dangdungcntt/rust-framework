@@ -1364,6 +1364,17 @@ impl Builder {
         self.update_rows(values)
     }
 
+    /// Update matching rows and return the first row's value for `column` on PostgreSQL or SQLite.
+    pub async fn update_returning<T: FromRow>(&self, values: Values, column: &str) -> Result<Option<T>> {
+        self.prepare(Statement::UpdateReturning {
+            query: &self.select,
+            values: &values,
+            column,
+        })
+        .update_returning_as()
+        .await
+    }
+
     /// Add `amount` to a column of the matching rows, and return how many rows changed.
     ///
     /// # Errors
@@ -1390,5 +1401,15 @@ impl Builder {
     #[track_caller]
     pub fn delete(&self) -> impl Future<Output = Result<u64>> + use<> {
         self.delete_rows()
+    }
+
+    /// Delete matching rows and return the first row's value for `column` on PostgreSQL or SQLite.
+    pub async fn delete_returning<T: FromRow>(&self, column: &str) -> Result<Option<T>> {
+        self.prepare(Statement::DeleteReturning {
+            query: &self.select,
+            column,
+        })
+        .delete_returning_as()
+        .await
     }
 }

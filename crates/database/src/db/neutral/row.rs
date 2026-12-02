@@ -13,6 +13,7 @@ use crate::Result;
 use crate::numeric::{Decimal, DecimalInternals as _};
 
 use super::super::Json;
+use super::d1::D1Row;
 use super::temporal;
 use super::value::Value;
 
@@ -142,6 +143,8 @@ tuple_from_row!(
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum AnyRow {
+    /// A Cloudflare D1 row.
+    D1(D1Row),
     /// A native PostgreSQL row.
     #[cfg(feature = "database-postgres")]
     Postgres(sqlx::postgres::PgRow),
@@ -249,6 +252,13 @@ impl AnyRow {
         let kind = dispatch!(self, AnyRow, row => row.try_get_raw(index)?.type_info().name().to_owned());
 
         Ok(match self {
+            Self::D1(_) => match kind.as_str() {
+                "BOOLEAN" => self.try_get::<bool>(index)?.into(),
+                "BIGINT" => self.try_get::<i64>(index)?.into(),
+                "DOUBLE" => self.try_get::<f64>(index)?.into(),
+                "BLOB" => self.try_get::<Vec<u8>>(index)?.into(),
+                _ => self.try_get::<String>(index)?.into(),
+            },
             #[cfg(feature = "database-postgres")]
             Self::Postgres(_) => match kind.as_str() {
                 "BOOL" => self.try_get::<bool>(index)?.into(),
@@ -348,6 +358,7 @@ pub(super) fn native(error: sqlx::Error) -> crate::Error {
 impl Decode for i64 {
     fn decode(row: &AnyRow, index: usize) -> Result<Self> {
         let value = match row {
+            AnyRow::D1(row) => row.try_get(index),
             #[cfg(feature = "database-postgres")]
             AnyRow::Postgres(native_row) => match native_row.try_get_raw(index)?.type_info().name() {
                 "INT2" => native_row.try_get::<i16, _>(index).map(Self::from),
@@ -454,12 +465,33 @@ macro_rules! native {
     )+ };
 }
 
-native!(bool, f32, Vec<u8>);
+native!(Vec<u8>);
+
+impl Decode for bool {
+    fn decode(row: &AnyRow, index: usize) -> Result<Self> {
+        if let AnyRow::D1(row) = row
+            && row.try_get_raw(index)?.type_info().name() == "BIGINT"
+        {
+            return Ok(row.try_get::<i64, _>(index)? != 0);
+        }
+        dispatch!(row, AnyRow, row => row.try_get(index)).map_err(native)
+    }
+}
+
+impl Decode for f32 {
+    fn decode(row: &AnyRow, index: usize) -> Result<Self> {
+        if let AnyRow::D1(row) = row {
+            return Ok(row.try_get::<f64, _>(index)? as f32);
+        }
+        dispatch!(row, AnyRow, row => row.try_get(index)).map_err(native)
+    }
+}
 
 /// A PostgreSQL `uuid` reads as text too, as MySQL and SQLite store it.
 impl Decode for String {
     fn decode(row: &AnyRow, index: usize) -> Result<Self> {
         match row {
+            AnyRow::D1(row) => row.try_get(index).map_err(native),
             #[cfg(feature = "database-postgres")]
             AnyRow::Postgres(native_row) => match native_row.try_get_raw(index)?.type_info().name() {
                 "UUID" => Ok(Uuid::decode(row, index)?.to_string()),
@@ -487,7 +519,15 @@ address!(IpAddr, Ipv4Addr, Ipv6Addr);
 
 impl<T: serde::de::DeserializeOwned> Decode for Json<T> {
     fn decode(row: &AnyRow, index: usize) -> Result<Self> {
-        dispatch!(row, AnyRow, row => row.try_get(index)).map_err(native)
+        match row {
+            AnyRow::D1(row) => Ok(Self(serde_json::from_str(row.try_get(index)?)?)),
+            #[cfg(feature = "database-postgres")]
+            AnyRow::Postgres(row) => row.try_get(index).map_err(native),
+            #[cfg(feature = "database-mysql")]
+            AnyRow::MySql(row) => row.try_get(index).map_err(native),
+            #[cfg(feature = "database-sqlite")]
+            AnyRow::Sqlite(row) => row.try_get(index).map_err(native),
+        }
     }
 }
 
@@ -522,6 +562,7 @@ impl Decode for crate::db::Vector {
     )]
     fn decode(row: &AnyRow, index: usize) -> Result<Self> {
         let components: Vec<f32> = match row {
+            AnyRow::D1(_) => return Err(crate::error::fail("D1 has no vector columns")),
             #[cfg(feature = "database-postgres")]
             AnyRow::Postgres(native_row) => {
                 let value = native_row.try_get_raw(index)?;
@@ -595,6 +636,7 @@ macro_rules! temporal {
                 };
 
                 match row {
+                    AnyRow::D1(row) => super::d1::decode_time(row.try_get(index)?),
                     #[cfg(feature = "database-postgres")]
                     AnyRow::Postgres(row) => {
                         temporal::guard_postgres(row, index).map_err(native)?;
@@ -655,6 +697,11 @@ temporal!(
 impl Decode for Decimal {
     fn decode(row: &AnyRow, index: usize) -> Result<Self> {
         match row {
+            AnyRow::D1(native_row) => match native_row.try_get_raw(index)?.type_info().name() {
+                "BIGINT" => Ok(i64::decode(row, index)?.into()),
+                "DOUBLE" => Ok(f64::decode(row, index)?.to_string().parse()?),
+                _ => Ok(String::decode(row, index)?.parse()?),
+            },
             #[cfg(feature = "database-postgres")]
             AnyRow::Postgres(native_row) => {
                 let raw = native_row.try_get_raw(index).map_err(native)?;

@@ -195,6 +195,9 @@ impl<'m> Migrator<'m> {
     }
 
     async fn table_exists(&self) -> Result<bool> {
+        if matches!(self.connection, AnyConnection::D1(_)) {
+            return Err(crate::error::fail("Manage D1 migrations through Cloudflare D1"));
+        }
         self.connection.schema().has_table("migrations").await
     }
 

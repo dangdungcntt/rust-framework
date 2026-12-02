@@ -160,15 +160,15 @@ impl Diagnostics {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn listen(&self, callback: impl Fn(&QueryInfo) + Send + Sync + 'static) {
+    pub(super) fn listen(&self, callback: impl Fn(&QueryInfo) + Send + Sync + 'static) {
         self.hooks().listeners.push(Arc::new(callback));
     }
 
-    fn before(&self, callback: impl Fn(&QueryInfo) -> Result<()> + Send + Sync + 'static) {
+    pub(super) fn before(&self, callback: impl Fn(&QueryInfo) -> Result<()> + Send + Sync + 'static) {
         self.hooks().before.push(Arc::new(callback));
     }
 
-    fn before_transaction(&self, callback: impl Fn(&str, usize) -> Result<()> + Send + Sync + 'static) {
+    pub(super) fn before_transaction(&self, callback: impl Fn(&str, usize) -> Result<()> + Send + Sync + 'static) {
         self.hooks().before_transaction.push(Arc::new(callback));
     }
 }
